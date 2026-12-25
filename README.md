@@ -2,7 +2,7 @@
 
 <h1 align="center">Music Hub</h1>
 
-Play songs on your iPhone from a terminal or from Claude. Give it a title and artist. A Go server (`hubd`) finds that recording in Apple Music, and an iPhone app plays it.
+Play songs on your iPhone from a terminal or over MCP. Give it a title and artist. A Go server (`hubd`) finds that recording in Apple Music, and an iPhone app plays it.
 
 ```sh
 hub play "Reprise" --by "Joe Hisaishi" --from "Spirited Away"
