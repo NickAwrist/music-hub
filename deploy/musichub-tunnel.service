@@ -1,0 +1,17 @@
+[Unit]
+Description=Cloudflare Tunnel to the music hub's connector
+# Created by deploy/connect-tunnel.sh.
+ConditionPathExists=%h/.config/musichub/tunnel-token
+
+[Service]
+# cloudflared notifies systemd once connected.
+Type=notify
+TimeoutStartSec=30
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:0 run --token-file %h/.config/musichub/tunnel-token
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

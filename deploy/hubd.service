@@ -1,0 +1,16 @@
+[Unit]
+Description=Music hub
+After=network-online.target
+
+[Service]
+# See hub.env.example and connector.env.example.
+EnvironmentFile=-%h/.config/musichub/hub.env
+EnvironmentFile=-%h/.config/musichub/connector.env
+ExecStart=%h/.local/bin/hubd
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

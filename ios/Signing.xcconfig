@@ -1,0 +1,8 @@
+// Local signing overrides go in Signing.local.xcconfig (gitignored), written by install.sh:
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   HUB_BUNDLE_ID = net.yourname.musichub
+//   HUB_HOST = ssh-host-for-server
+HUB_BUNDLE_ID = com.example.musichub
+
+#include? "Signing.local.xcconfig"

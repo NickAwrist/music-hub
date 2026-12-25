@@ -1,0 +1,6 @@
+/bin/
+/state/
+*.db
+*.db-*
+*.env
+.DS_Store

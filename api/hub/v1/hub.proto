@@ -1,0 +1,650 @@
+syntax = "proto3";
+
+package hub.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/NickAwrist/music-hub/gen/hub/v1;hubv1";
+
+// ---------- Songs ----------
+
+// Playback rail provider. LOCAL_FILE and SPOTIFY are reserved and have no rail.
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_APPLE_MUSIC = 1;
+  PROVIDER_LOCAL_FILE = 2;
+  PROVIDER_SPOTIFY = 3;
+}
+
+// Playable source for a song.
+message SongSource {
+  Provider provider = 1;
+  // Provider-specific ID, such as an Apple Music catalog ID.
+  string external_id = 2;
+  string album = 3;
+  string artwork_url = 4;
+}
+
+// One specific recording with a hub-assigned ID.
+message Song {
+  string id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  int64 duration_ms = 5;
+  int32 release_year = 6;
+  // Version qualifier such as "live", "remix", or "piano solo"; empty for standard recordings.
+  string version = 7;
+  repeated SongSource sources = 8;
+  // Timestamp when added to the hub library; unset for songs outside the library.
+  google.protobuf.Timestamp in_library_since = 9;
+  // Hub-hosted cover path used when no source provides an artwork_url. See PlaylistCover.url.
+  string cover_url = 10;
+}
+
+message SongQuery {
+  string title = 1;
+  string artist = 2;
+  string album = 3;
+  string version = 4;
+  // Free-text query used when title is empty.
+  string text = 5;
+}
+
+// ---------- Search ----------
+
+service CatalogService {
+  // Returns up to `limit` ranked matches without selecting one.
+  rpc SearchSongs(SearchSongsRequest) returns (SearchSongsResponse);
+}
+
+message SearchSongsRequest {
+  SongQuery query = 1;
+  int32 limit = 2;
+}
+message SongMatch {
+  Song song = 1;
+  double score = 2;
+}
+message SearchSongsResponse {
+  repeated SongMatch matches = 1;
+}
+
+// ---------- Library ----------
+
+// Kept songs, added explicitly, imported from a phone, or included in a playlist.
+service LibraryService {
+  rpc ListSongs(ListSongsRequest) returns (ListSongsResponse);
+  // Returns any known song and the playlists containing it.
+  rpc GetSong(GetSongRequest) returns (GetSongResponse);
+  rpc AddToLibrary(AddToLibraryRequest) returns (AddToLibraryResponse);
+  // Returns NOT_READY naming the playlists while any playlist holds the song, or NOT_FOUND if absent.
+  rpc RemoveFromLibrary(RemoveFromLibraryRequest) returns (RemoveFromLibraryResponse);
+  // Imports up to 500 songs per call from the phone library. Idempotent.
+  rpc ImportSongs(ImportSongsRequest) returns (ImportSongsResponse);
+  // Uploads a cover for a song with no existing artwork. Returns ALREADY_EXISTS if one is present.
+  rpc SetSongCover(SetSongCoverRequest) returns (SetSongCoverResponse);
+}
+
+enum LibrarySort {
+  LIBRARY_SORT_UNSPECIFIED = 0; // Defaults to RECENTLY_ADDED.
+  LIBRARY_SORT_RECENTLY_ADDED = 1; // Newest first.
+  LIBRARY_SORT_TITLE = 2;
+  LIBRARY_SORT_ARTIST = 3; // Secondary sort: album, then title.
+}
+// Filter and sort order shared between ListSongs and PlayLibrary.
+message LibraryView {
+  LibrarySort sort = 1;
+  // Space-separated terms that must all match title, artist, or album (case- and accent-insensitive).
+  string text = 2;
+}
+message ListSongsRequest {
+  LibraryView view = 1;
+  int32 offset = 2;
+  // Defaults to 100 when 0; capped at 500.
+  int32 limit = 3;
+}
+message ListSongsResponse {
+  repeated Song songs = 1;
+  int32 total_count = 2;
+  // Increments on any library or song mutation. Restart paging from offset 0 if revision changes.
+  int64 revision = 3;
+}
+message PlaylistRef {
+  string id = 1;
+  string name = 2;
+}
+message GetSongRequest {
+  string song_id = 1;
+}
+message GetSongResponse {
+  Song song = 1;
+  repeated PlaylistRef playlists = 2;
+}
+message AddToLibraryRequest {
+  repeated PlaySongRequest songs = 1;
+  bool add_now_playing = 2;
+}
+message AddToLibraryResult {
+  Song song = 1;
+  bool already_there = 2;
+  // Set instead of song when the query is ambiguous.
+  repeated SongMatch choices = 3;
+  string message = 4;
+  // Set on lookup error rather than a not-found result.
+  ErrorInfo error = 5;
+}
+message AddToLibraryResponse {
+  // Matches request order; add_now_playing is appended last.
+  repeated AddToLibraryResult results = 1;
+}
+message RemoveFromLibraryRequest {
+  string song_id = 1;
+}
+message RemoveFromLibraryResponse {}
+message ImportSongsRequest {
+  // Set library_id and added_at on each entry.
+  repeated LibrarySong songs = 1;
+}
+message ImportSongsResponse {
+  // Matches request order.
+  repeated Song songs = 1;
+  int32 added_count = 2;
+}
+message SetSongCoverRequest {
+  string song_id = 1;
+  // Same constraints as SetPlaylistCoverRequest.image.
+  bytes image = 2;
+}
+message SetSongCoverResponse {
+  Song song = 1;
+}
+
+// ---------- Playback ----------
+
+service PlaybackService {
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc PlaySong(PlaySongRequest) returns (PlayResponse);
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc PlayPlaylist(PlayPlaylistRequest) returns (PlayResponse);
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc PlayLibrary(PlayLibraryRequest) returns (PlayResponse);
+  rpc Control(ControlRequest) returns (ControlResponse);
+  rpc GetNowPlaying(GetNowPlayingRequest) returns (GetNowPlayingResponse);
+}
+
+enum PlayOutcome {
+  PLAY_OUTCOME_UNSPECIFIED = 0;
+  // Phone confirmed this song is playing.
+  PLAY_OUTCOME_PLAYING = 1;
+  // Command sent; phone has not confirmed playback yet.
+  PLAY_OUTCOME_SENT = 2;
+  // Ambiguous query; choices populated and nothing sent.
+  PLAY_OUTCOME_NEEDS_CHOICE = 3;
+  PLAY_OUTCOME_NOT_FOUND = 4;
+  // No phone connected; play request is held for 60 seconds.
+  PLAY_OUTCOME_PHONE_ASLEEP = 5;
+  // Phone is connected, but another app or call holds audio.
+  PLAY_OUTCOME_WAITING_FOR_AUDIO = 6;
+  PLAY_OUTCOME_FAILED = 7;
+  // Control only: phone executed the transport action.
+  PLAY_OUTCOME_DONE = 8;
+}
+
+message PlaySongRequest {
+  oneof target {
+    SongQuery query = 1;
+    string song_id = 2;
+  }
+}
+message PlayPlaylistRequest {
+  // Playlist ID or exact name.
+  string playlist = 1;
+  int32 start_index = 2;
+  // Entry ID to start from; takes precedence over start_index. Returns NOT_FOUND if absent.
+  string start_entry_id = 3;
+}
+message PlayLibraryRequest {
+  LibraryView view = 1;
+  // Song ID to start from, or empty for the first song. Returns NOT_FOUND if absent from view.
+  string start_song_id = 2;
+}
+message PlayResponse {
+  PlayOutcome outcome = 1;
+  Song song = 2;
+  repeated SongMatch choices = 3;
+  string message = 4;
+  // Unplayable songs skipped. For PlayLibrary, only songs skipped before the first playable one.
+  repeated Song skipped = 5;
+  // True when confirmed by a simulated phone (fakephone or simulator -demo).
+  bool simulated = 6;
+}
+
+enum TransportAction {
+  TRANSPORT_ACTION_UNSPECIFIED = 0;
+  TRANSPORT_ACTION_PAUSE = 1;
+  TRANSPORT_ACTION_RESUME = 2;
+  TRANSPORT_ACTION_NEXT = 3;
+  TRANSPORT_ACTION_PREVIOUS = 4;
+  TRANSPORT_ACTION_STOP = 5;
+}
+message ControlRequest {
+  TransportAction action = 1;
+}
+message ControlResponse {
+  PlayOutcome outcome = 1;
+  NowPlaying now_playing = 2;
+  string message = 3;
+  bool simulated = 4;
+}
+
+enum PlayerState {
+  PLAYER_STATE_UNSPECIFIED = 0;
+  PLAYER_STATE_STOPPED = 1;
+  PLAYER_STATE_LOADING = 2;
+  PLAYER_STATE_PLAYING = 3;
+  PLAYER_STATE_PAUSED = 4;
+  PLAYER_STATE_WAITING_FOR_AUDIO = 5;
+  PLAYER_STATE_FAILED = 6;
+}
+message NowPlaying {
+  PlayerState state = 1;
+  Song song = 2;
+  Provider provider = 3;
+  int64 position_ms = 4;
+  google.protobuf.Timestamp reported_at = 5;
+  bool phone_connected = 6;
+  // True if this report came from a simulated phone.
+  bool simulated = 7;
+  // True if the currently connected phone is simulated.
+  bool phone_simulated = 8;
+  // Set while no phone is connected.
+  google.protobuf.Timestamp asleep_since = 9;
+  string asleep_reason = 10;
+}
+message GetNowPlayingRequest {}
+message GetNowPlayingResponse {
+  NowPlaying now_playing = 1;
+}
+
+// ---------- Playlists ----------
+
+service PlaylistService {
+  rpc CreatePlaylist(CreatePlaylistRequest) returns (CreatePlaylistResponse);
+  rpc ListPlaylists(ListPlaylistsRequest) returns (ListPlaylistsResponse);
+  rpc GetPlaylist(GetPlaylistRequest) returns (GetPlaylistResponse);
+  rpc RenamePlaylist(RenamePlaylistRequest) returns (RenamePlaylistResponse);
+  rpc DeletePlaylist(DeletePlaylistRequest) returns (DeletePlaylistResponse);
+  rpc AddSongs(AddSongsRequest) returns (AddSongsResponse);
+  rpc RemoveEntry(RemoveEntryRequest) returns (RemoveEntryResponse);
+  rpc MoveEntry(MoveEntryRequest) returns (MoveEntryResponse);
+  rpc ListLibraryPlaylists(ListLibraryPlaylistsRequest) returns (ListLibraryPlaylistsResponse);
+  // Links to an existing phone library playlist (importing it) or creates one from a hub playlist.
+  rpc LinkPlaylist(LinkPlaylistRequest) returns (LinkPlaylistResponse);
+  rpc SyncPlaylist(SyncPlaylistRequest) returns (SyncPlaylistResponse);
+  // Hub-only cover; never pushed to a linked playlist and preserved across syncs.
+  rpc SetPlaylistCover(SetPlaylistCoverRequest) returns (SetPlaylistCoverResponse);
+}
+
+enum EntryState {
+  ENTRY_STATE_UNSPECIFIED = 0;
+  ENTRY_STATE_LOCAL = 1; // Unlinked playlist.
+  ENTRY_STATE_SYNCED = 2;
+  ENTRY_STATE_PENDING = 3; // Queued for the linked playlist.
+  ENTRY_STATE_HUB_ONLY = 4; // No matching source on the linked provider.
+}
+message PlaylistEntry {
+  string id = 1;
+  Song song = 2;
+  EntryState state = 3;
+  string note = 4;
+}
+message PlaylistLink {
+  Provider provider = 1;
+  string external_id = 2;
+  string external_name = 3;
+  // Apple Music may allow removing and reordering only in playlists the app created.
+  bool created_by_app = 4;
+  google.protobuf.Timestamp last_synced_at = 5;
+}
+message PlaylistCover {
+  // Full external URL or hub-relative path (such as "/covers/ab12.jpg").
+  // Send the Authorization header only to hub-relative paths. URLs are content-addressed and immutable.
+  string url = 1;
+  // Source song ID, or empty for an uploaded image.
+  string song_id = 2;
+}
+message Playlist {
+  string id = 1;
+  string name = 2;
+  // Increments on any playlist or entry mutation, including background artwork updates.
+  int64 revision = 3;
+  repeated PlaylistEntry entries = 4;
+  PlaylistLink link = 5;
+  // Unset when automatic cover generation is active.
+  PlaylistCover cover = 6;
+}
+
+message CreatePlaylistRequest {
+  string name = 1;
+}
+message CreatePlaylistResponse {
+  Playlist playlist = 1;
+}
+message ListPlaylistsRequest {}
+message ListPlaylistsResponse {
+  repeated Playlist playlists = 1;
+}
+message GetPlaylistRequest {
+  string playlist = 1;
+}
+message GetPlaylistResponse {
+  Playlist playlist = 1;
+}
+message RenamePlaylistRequest {
+  string playlist = 1;
+  string name = 2;
+}
+message RenamePlaylistResponse {
+  Playlist playlist = 1;
+}
+message DeletePlaylistRequest {
+  string playlist = 1;
+}
+message DeletePlaylistResponse {}
+
+message AddSongsRequest {
+  string playlist = 1;
+  repeated PlaySongRequest songs = 2;
+  bool add_now_playing = 3;
+}
+message AddSongResult {
+  PlaylistEntry entry = 1;
+  // Set instead of entry when the query is ambiguous.
+  repeated SongMatch choices = 2;
+  string message = 3;
+  // Set on lookup error rather than a not-found result.
+  ErrorInfo error = 4;
+}
+message AddSongsResponse {
+  Playlist playlist = 1;
+  repeated AddSongResult results = 2;
+}
+message RemoveEntryRequest {
+  string playlist = 1;
+  string entry_id = 2;
+}
+message RemoveEntryResponse {
+  Playlist playlist = 1;
+  string message = 2;
+}
+message MoveEntryRequest {
+  string playlist = 1;
+  string entry_id = 2;
+  int32 to_index = 3;
+}
+message MoveEntryResponse {
+  Playlist playlist = 1;
+  string message = 2;
+}
+
+message SetPlaylistCoverRequest {
+  string playlist = 1;
+  oneof cover {
+    // JPEG or PNG, at most 2 MiB and 3000 px per side. Stored verbatim.
+    bytes image = 2;
+    // Song ID in this playlist with existing artwork.
+    string song_id = 3;
+    // Revert to automatic cover generation.
+    bool automatic = 4;
+  }
+}
+message SetPlaylistCoverResponse {
+  Playlist playlist = 1;
+}
+
+message LibraryPlaylist {
+  string external_id = 1;
+  string name = 2;
+  int32 song_count = 3;
+}
+message ListLibraryPlaylistsRequest {}
+message ListLibraryPlaylistsResponse {
+  repeated LibraryPlaylist playlists = 1;
+}
+message LinkPlaylistRequest {
+  // Hub playlist ID or name; empty imports external_id as a new hub playlist.
+  string playlist = 1;
+  // Phone library playlist ID; empty creates a new phone library playlist.
+  string external_id = 2;
+}
+message LinkPlaylistResponse {
+  Playlist playlist = 1;
+  string message = 2;
+}
+message SyncPlaylistRequest {
+  string playlist = 1;
+}
+message SyncPlaylistResponse {
+  Playlist playlist = 1;
+  string message = 2;
+}
+
+// ---------- Devices ----------
+
+service DeviceService {
+  // Long-lived server stream; heartbeats are sent every 15 seconds.
+  rpc Connect(ConnectRequest) returns (stream ConnectResponse);
+  // Sent on every player state change and in response to each heartbeat.
+  rpc ReportPlayback(ReportPlaybackRequest) returns (ReportPlaybackResponse);
+  // Reports the outcome of one command. Idempotent.
+  rpc ReportResult(ReportResultRequest) returns (ReportResultResponse);
+}
+
+message ConnectRequest {
+  string device_id = 1;
+  string device_name = 2;
+  repeated Provider rails = 3;
+  bool simulated = 4;
+}
+message ConnectResponse {
+  oneof event {
+    Heartbeat heartbeat = 1;
+    DeviceCommand command = 2;
+  }
+}
+// The phone responds to each heartbeat with ReportPlayback; the hub closes the
+// stream after 35 seconds with no message from the phone.
+message Heartbeat {
+  google.protobuf.Timestamp sent_at = 1;
+}
+
+message PlayItem {
+  Song song = 1;
+  SongSource source = 2;
+}
+// Contiguous run of up to 25 songs on one rail.
+message PlayRun {
+  repeated PlayItem items = 1;
+  int32 start_index = 2;
+  // Play command to append after without interrupting it; the phone answers
+  // SUPERSEDED if that play is no longer current. Empty starts immediately and
+  // replaces current playback.
+  string after_command_id = 3;
+}
+message ControlPlayer {
+  TransportAction action = 1;
+}
+message ListLibrary {}
+message ReadLibraryPlaylist {
+  string external_id = 1;
+}
+message CreateLibraryPlaylist {
+  string name = 1;
+  repeated string catalog_ids = 2;
+}
+message AddToLibraryPlaylist {
+  string external_id = 1;
+  repeated string catalog_ids = 2;
+}
+
+message DeviceCommand {
+  string id = 1;
+  // Strictly increasing command sequence; plays older than the latest seen are dropped.
+  int64 sequence = 2;
+  // Commands arriving after expires_at are dropped with EXPIRED. Known command IDs
+  // are checked first (even if expired) to return cached results or wait for completion;
+  // the hub probes in-flight adds by sending an expired command with the same ID and no action.
+  google.protobuf.Timestamp expires_at = 3;
+  oneof action {
+    PlayRun play = 4;
+    ControlPlayer control = 5;
+    ListLibrary list_library = 6;
+    ReadLibraryPlaylist read_library_playlist = 7;
+    CreateLibraryPlaylist create_library_playlist = 8;
+    AddToLibraryPlaylist add_to_library_playlist = 9;
+  }
+}
+
+enum CommandStatus {
+  COMMAND_STATUS_UNSPECIFIED = 0;
+  COMMAND_STATUS_DONE = 1;
+  COMMAND_STATUS_EXPIRED = 2;
+  COMMAND_STATUS_SUPERSEDED = 3;
+  COMMAND_STATUS_WAITING_FOR_AUDIO = 4;
+  COMMAND_STATUS_NOT_ALLOWED = 5; // Missing permission or subscription.
+  COMMAND_STATUS_UNAVAILABLE = 6; // Song or playlist not available.
+  COMMAND_STATUS_FAILED = 7;
+}
+message LibrarySong {
+  string catalog_id = 1; // Empty for user uploads.
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  int64 duration_ms = 5;
+  // Persistent phone library ID, used when catalog_id is empty.
+  string library_id = 6;
+  // Date added to the phone library; used as in_library_since for newly imported songs.
+  google.protobuf.Timestamp added_at = 7;
+}
+message LibraryPlaylistContents {
+  LibraryPlaylist playlist = 1;
+  repeated LibrarySong songs = 2;
+  // False if the read may be incomplete; incomplete reads never delete entries.
+  bool complete = 3;
+}
+message LibraryPlaylists {
+  repeated LibraryPlaylist playlists = 1;
+}
+
+message ReportResultRequest {
+  string device_id = 1;
+  string command_id = 2;
+  CommandStatus status = 3;
+  string message = 4;
+  oneof payload {
+    LibraryPlaylists library_playlists = 5;
+    // Returned after read, create, or add playlist commands.
+    LibraryPlaylistContents playlist_contents = 6;
+  }
+}
+message ReportResultResponse {}
+
+message ReportPlaybackRequest {
+  string device_id = 1;
+  // Play command ID, or empty when started directly on the phone.
+  string command_id = 2;
+  PlayerState state = 3;
+  // Zero-based index within the command's PlayRun.
+  int32 item_index = 4;
+  string external_id = 5;
+  string title = 6;
+  string artist = 7;
+  Provider provider = 8;
+  int64 position_ms = 9;
+  google.protobuf.Timestamp observed_at = 10;
+  string message = 11;
+}
+message ReportPlaybackResponse {}
+
+// ---------- Pairing ----------
+
+service PairingService {
+  // Local CLI only (requires local.key).
+  rpc StartPairing(StartPairingRequest) returns (StartPairingResponse);
+  // Unauthenticated; requires a live pairing code.
+  rpc Pair(PairRequest) returns (PairResponse);
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc RemoveDevice(RemoveDeviceRequest) returns (RemoveDeviceResponse);
+}
+
+message StartPairingRequest {}
+message StartPairingResponse {
+  string code = 1; // 6-digit code.
+  string address = 2; // Hub URL for the app.
+  string link = 3; // musichub://pair?url=<address>&code=<code>
+  google.protobuf.Timestamp expires_at = 4;
+}
+message PairRequest {
+  string code = 1;
+  string device_name = 2;
+}
+message PairResponse {
+  string device_id = 1;
+  string device_key = 2;
+}
+message PairedDevice {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp paired_at = 3;
+}
+message ListDevicesRequest {}
+message ListDevicesResponse {
+  repeated PairedDevice devices = 1;
+}
+message RemoveDeviceRequest {
+  string id = 1;
+}
+message RemoveDeviceResponse {}
+
+// ---------- Errors ----------
+
+// Closed list of failure reasons shared across server, CLI, and app.
+// Actionable play results use PlayOutcome instead.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  ERROR_REASON_INTERNAL = 1;
+  ERROR_REASON_CANCELED = 2;
+  ERROR_REASON_TIMEOUT = 3;
+  ERROR_REASON_INVALID_REQUEST = 4;
+  ERROR_REASON_NOT_FOUND = 5;
+  ERROR_REASON_AMBIGUOUS = 6;
+  ERROR_REASON_ALREADY_EXISTS = 7;
+  ERROR_REASON_NOT_READY = 8;
+  ERROR_REASON_UNAUTHENTICATED = 9;
+  ERROR_REASON_FORBIDDEN = 10;
+  ERROR_REASON_PAIRING_CODE_REJECTED = 11;
+  ERROR_REASON_TOO_MANY_TRIES = 12;
+  // The phone library is needed and no phone is connected. Plays use PLAY_OUTCOME_PHONE_ASLEEP.
+  ERROR_REASON_PHONE_ASLEEP = 13;
+  ERROR_REASON_PHONE_NO_ANSWER = 14;
+  ERROR_REASON_PHONE_REFUSED = 15;
+  ERROR_REASON_PHONE_UNSUPPORTED = 16;
+  // The phone went silent or opened a newer stream.
+  ERROR_REASON_PHONE_STREAM_ENDED = 17;
+  ERROR_REASON_SEARCH_UNAVAILABLE = 18;
+  // Client-only: hub could not be reached.
+  ERROR_REASON_HUB_UNREACHABLE = 19;
+}
+
+// Attached as a Connect error detail by hub handlers. Errors without this detail
+// originated in the transport layer.
+message ErrorInfo {
+  ErrorReason reason = 1;
+  string message = 2;
+  // The same request may succeed later, unchanged.
+  bool retryable = 3;
+}

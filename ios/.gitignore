@@ -1,0 +1,11 @@
+build/
+.tools/
+MusicHub/Info.plist
+MusicHub.xcodeproj/*
+!MusicHub.xcodeproj/project.xcworkspace/
+MusicHub.xcodeproj/project.xcworkspace/*
+!MusicHub.xcodeproj/project.xcworkspace/xcshareddata/
+MusicHub.xcodeproj/project.xcworkspace/xcshareddata/*
+!MusicHub.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+# Your own signing team, bundle ID and server. See Signing.xcconfig.
+Signing.local.xcconfig
