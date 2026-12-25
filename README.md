@@ -1,6 +1,6 @@
-<img src="docs/icon.svg" width="96" alt="">
+<p align="center"><img src="docs/icon.svg" width="96" alt=""></p>
 
-# Music Hub
+<h1 align="center">Music Hub</h1>
 
 Play songs on your iPhone from a terminal or from Claude. Give it a title and artist. A Go server (`hubd`) finds that recording in Apple Music, and an iPhone app plays it.
 
